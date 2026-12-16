@@ -5,6 +5,7 @@
   ① SulSulBridge.cfg 写了 "language": "CHS_CN" → 用简体中文
   ② 没写，EA app 日志里启动游戏那行是 locale[zh_CN] → 也用简体中文
   ③ 两样都没有 → 照旧数表（这里会选成捷克语，只证明退路还在）
+  ④ 接着③（存下了捷克语的名字）再写 CHS_CN → 存下的旧名字不能再用
 
 不用游戏、不用服务器：直接问小转发程序的 /local/names。
 用法（在仓库根目录）：server/.venv/bin/python tests/e2e_locale.py   （本机要有 dotnet）
@@ -54,9 +55,10 @@ def ask(sims: Path) -> str:
     raise AssertionError("小转发程序没回 /local/names")
 
 
-def run(bridge: Path, game: Path, sims: Path, cfg: dict, ea_log: str) -> str:
+def run(bridge: Path, game: Path, sims: Path, cfg: dict, ea_log: str, fresh: bool = True) -> str:
     folder = bridge.parent
-    (folder / "SulSulBridge.names.json").unlink(missing_ok=True)       # 上一轮查到的不算
+    if fresh:
+        (folder / "SulSulBridge.names.json").unlink(missing_ok=True)   # 上一轮查到的不算
     (folder / "SulSulBridge.cfg").write_text(json.dumps(dict({"server": "http://127.0.0.1:9", "token": "t", "port": PORT}, **cfg)))
     env = dict(os.environ, SULSUL_GAME_DIR=str(game), SULSUL_EA_LOG=ea_log)
     with open(folder / "bridge.log", "w") as log:
@@ -89,6 +91,10 @@ def main() -> int:
     got = run(bridge, game, sims, {}, none)
     assert got == "Políbit", f"都没有时应照旧数表，拿到的是 {got!r}"
     print("  ✓ 两样都没有 → 照旧数表", flush=True)
+
+    got = run(bridge, game, sims, {"language": "CHS_CN"}, none, fresh=False)
+    assert got == "亲吻", f"上回存下的是捷克语，换成 CHS_CN 后拿到的是 {got!r}"
+    print("  ✓ 上回存下的是别的语言的名字 → 语言变了就不用旧的", flush=True)
     print("全部通过。")
     return 0
 

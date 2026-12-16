@@ -24,6 +24,7 @@ static class Strings
     static readonly HashSet<uint> missing = new();              // 这次开着期间查过、哪儿都没有的
     static List<Table>? tables;                                 // 所有字表在哪（只记位置，不把字全读进来）
     static byte gameLocale;
+    static string cachedLocale = "";            // 存下来的那些名字是哪种语言的（空=不知道，老版本存的）
     static string cachePath = "";
     static Action<string> say = _ => { };
     static string modsDir = "";
@@ -40,6 +41,7 @@ static class Strings
             using var doc = JsonDocument.Parse(File.ReadAllText(cachePath));
             foreach (var item in doc.RootElement.EnumerateObject())
                 if (uint.TryParse(item.Name, out uint key)) known[key] = item.Value.GetString() ?? "";
+                else if (item.Name == "locale") cachedLocale = item.Value.GetString() ?? "";
         }
         catch { }
     }
@@ -63,6 +65,10 @@ static class Strings
         var want = keys.Where(k => k != 0).Distinct().ToList();
         var found = new Dictionary<uint, string>();
         var todo = new HashSet<uint>();
+        // 头一回扫字表之前，存下的名字还不知道是不是这种语言的：先等扫完（扫完会把别的语言的作废）
+        Task? first = null;
+        lock (gate) { if (tables == null) first = preparing ??= Task.Run(Scan); }
+        if (first != null) try { first.Wait(waitMs); } catch { }
         lock (gate)
         {
             foreach (uint key in want)
@@ -119,6 +125,7 @@ static class Strings
         try
         {
             var plain = known.ToDictionary(p => p.Key.ToString(), p => p.Value);
+            plain["locale"] = cachedLocale;
             File.WriteAllText(cachePath, JsonSerializer.Serialize(plain, NamesJson.Default.DictionaryStringString));
         }
         catch { }
@@ -172,7 +179,18 @@ static class Strings
                 catch { }
             }
         }
-        lock (gate) { tables = list; gameLocale = locale; missing.Clear(); }
+        lock (gate)
+        {
+            tables = list; gameLocale = locale; missing.Clear();
+            // 存下来的名字是别的语言的（或者是不记语言的老版本存的）：作废，重新查。查一遍很快
+            if (game.Length > 0 && cachedLocale != locale.ToString())
+            {
+                if (known.Count > 0) say($"字库：存下的名字不是这种语言的，重新查。");
+                known.Clear();
+                cachedLocale = locale.ToString();
+                try { File.Delete(cachePath); } catch { }
+            }
+        }
         // 游戏自己的表是怎么压的：读不出游戏里的名字时，先看这一行
         string packing = string.Join("、", list.Where(t => t.Game).GroupBy(t => t.Compression)
             .OrderByDescending(g => g.Count()).Select(g => $"0x{g.Key:X4} {g.Count()} 张"));
