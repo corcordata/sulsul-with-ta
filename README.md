@@ -113,6 +113,7 @@ cd server && pip install -r requirements.txt && python -m sulsul_server  # 服�
 
 cd server && python -m pytest                                       # 服务器的测试
 PY37=/path/to/python3.7 server/.venv/bin/python tests/e2e.py        # 假游戏全程
+server/.venv/bin/python tests/e2e_locale.py                         # Mac：字库选哪种语言
 ```
 
 目录：`mod/` 游戏里的 Python · `bridge/` 小转发程序（C#）· `server/` 服务器小服务 · `desktop-extension/` Claude 桌面版扩展的壳 · `tests/` 假游戏和全程测试 · `docs/ta-manual.md` 给小机读的说明书。

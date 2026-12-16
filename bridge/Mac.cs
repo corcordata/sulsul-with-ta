@@ -1,7 +1,7 @@
 // macOS 上的那几样：游戏装在哪、游戏是不是在最前面、替 TA 按一下截图键。
 // 全部走系统自带的 osascript（System Events），不碰原生接口：
 //   看哪个程序在最前面 → 第一次会问「允许控制 System Events 吗」（隐私与安全性 → 自动化）
-//   按键               → 要在 隐私与安全性 → 辅助功能 里把打开这个程序的那个「终端」勾上
+//   按键               → 要在 隐私与安全性 → 辅助功能 里把打开这个程序的那个程序勾上（终端，或开机自启时 SulSulBridge 本身）
 // 切输入法在 MacInput.cs，F9 / F10 在 MacKeys.cs。
 using System.Diagnostics;
 
@@ -68,12 +68,12 @@ static class Mac
     {
         var (code, front) = Osa("tell application \"System Events\" to get name of first application process whose frontmost is true");
         if (code != 0)
-            return "这台 Mac 没让转发程序看哪个程序在最前面。请她打开 系统设置 → 隐私与安全性 → 自动化，允许「终端」控制 System Events。";
+            return "这台 Mac 没让转发程序看哪个程序在最前面。请她打开 系统设置 → 隐私与安全性 → 自动化，允许打开转发程序的那个程序（从终端开的是「终端」，开机自己开的是 SulSulBridge）控制 System Events。";
         if (!IsGame(front))
             return "游戏不在最前面（她可能切到别的窗口了），等她回到游戏里再拍。";
         (code, _) = Osa("tell application \"System Events\" to keystroke \"c\"");
         if (code != 0)
-            return "这台 Mac 没让转发程序按键。请她打开 系统设置 → 隐私与安全性 → 辅助功能，把「终端」勾上，再重开转发程序。";
+            return "这台 Mac 没让转发程序按键。请她打开 系统设置 → 隐私与安全性 → 辅助功能，把打开转发程序的那个程序勾上（从终端开的是「终端」，开机自己开的是 SulSulBridge 本身），再重开转发程序。";
         return null;
     }
 

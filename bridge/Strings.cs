@@ -24,6 +24,7 @@ static class Strings
     static readonly HashSet<uint> missing = new();              // 这次开着期间查过、哪儿都没有的
     static List<Table>? tables;                                 // 所有字表在哪（只记位置，不把字全读进来）
     static byte gameLocale;
+    static string cachedLocale = "";            // 存下来的那些名字是哪种语言的（空=不知道，老版本存的）
     static string cachePath = "";
     static Action<string> say = _ => { };
     static string modsDir = "";
@@ -40,6 +41,7 @@ static class Strings
             using var doc = JsonDocument.Parse(File.ReadAllText(cachePath));
             foreach (var item in doc.RootElement.EnumerateObject())
                 if (uint.TryParse(item.Name, out uint key)) known[key] = item.Value.GetString() ?? "";
+                else if (item.Name == "locale") cachedLocale = item.Value.GetString() ?? "";
         }
         catch { }
     }
@@ -63,6 +65,10 @@ static class Strings
         var want = keys.Where(k => k != 0).Distinct().ToList();
         var found = new Dictionary<uint, string>();
         var todo = new HashSet<uint>();
+        // 头一回扫字表之前，存下的名字还不知道是不是这种语言的：先等扫完（扫完会把别的语言的作废）
+        Task? first = null;
+        lock (gate) { if (tables == null) first = preparing ??= Task.Run(Scan); }
+        if (first != null) try { first.Wait(waitMs); } catch { }
         lock (gate)
         {
             foreach (uint key in want)
@@ -119,6 +125,7 @@ static class Strings
         try
         {
             var plain = known.ToDictionary(p => p.Key.ToString(), p => p.Value);
+            plain["locale"] = cachedLocale;
             File.WriteAllText(cachePath, JsonSerializer.Serialize(plain, NamesJson.Default.DictionaryStringString));
         }
         catch { }
@@ -136,9 +143,17 @@ static class Strings
             List<string> files;
             try { files = Directory.EnumerateFiles(game, "Strings_*.package", SearchOption.AllDirectories).ToList(); }
             catch { files = []; }
-            // 装了哪种语言就只有哪种的字库（外加英文）；有非英文的就用它
+            // Windows 装了哪种语言就只有哪种的字库（外加英文）；有非英文的就用它。
+            // Mac 的游戏包里所有语言都在，数表会数错，所以先看 cfg 写没写、EA app 是用什么语言开的游戏
             var local = files.Where(f => !Path.GetFileName(f).Contains("ENG_US", StringComparison.OrdinalIgnoreCase)).ToList();
             var chosen = local.Count > 0 ? local : files;
+            var (tag, from) = PickLanguage();
+            if (tag.Length > 0)
+            {
+                var only = files.Where(f => Path.GetFileName(f).StartsWith($"Strings_{tag}", StringComparison.OrdinalIgnoreCase)).ToList();
+                if (only.Count > 0) { chosen = only; say($"字库语言：{tag}（{from}）。"); }
+                else say($"字库语言：{from}说是 {tag}，可游戏里没有这种字库，照旧数表。");
+            }
             foreach (string file in chosen)
             {
                 var found = ReadIndex(file, true);
@@ -164,7 +179,18 @@ static class Strings
                 catch { }
             }
         }
-        lock (gate) { tables = list; gameLocale = locale; missing.Clear(); }
+        lock (gate)
+        {
+            tables = list; gameLocale = locale; missing.Clear();
+            // 存下来的名字是别的语言的（或者是不记语言的老版本存的）：作废，重新查。查一遍很快
+            if (game.Length > 0 && cachedLocale != locale.ToString())
+            {
+                if (known.Count > 0) say($"字库：存下的名字不是这种语言的，重新查。");
+                known.Clear();
+                cachedLocale = locale.ToString();
+                try { File.Delete(cachePath); } catch { }
+            }
+        }
         // 游戏自己的表是怎么压的：读不出游戏里的名字时，先看这一行
         string packing = string.Join("、", list.Where(t => t.Game).GroupBy(t => t.Compression)
             .OrderByDescending(g => g.Count()).Select(g => $"0x{g.Key:X4} {g.Count()} 张"));
@@ -174,6 +200,48 @@ static class Strings
             ? "字库：没找到游戏装在哪（游戏开着的时候才认得出），动作名先用英文的。"
             : $"字库：游戏装在 {game}。游戏的 {gameFiles} 个、Mods 里的 {modFiles} 个文件里有名字表，共 {list.Count} 张（语言代号 {locale}，{clock.ElapsedMilliseconds} 毫秒）。游戏的表压缩方式：{(packing.Length > 0 ? packing : "一张都没有")}。");
         if (game.Length == 0) lock (gate) { preparing = null; }      // 下回再找
+    }
+
+    /// <summary>SulSulBridge.cfg 里的 "language"（CHS_CN 这种，跟字库文件名一样）。空=自己判断。</summary>
+    public static string Language = "";
+
+    // EA app 日志里的 locale → 字库文件名里的语言
+    static readonly Dictionary<string, string> EaLocales = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["zh_CN"] = "CHS_CN", ["zh_TW"] = "CHT_CN", ["en_US"] = "ENG_US", ["en_GB"] = "ENG_US", ["cs_CZ"] = "CZE_CZ",
+        ["da_DK"] = "DAN_DK", ["nl_NL"] = "DUT_NL", ["fi_FI"] = "FIN_FI", ["fr_FR"] = "FRE_FR", ["de_DE"] = "GER_DE",
+        ["it_IT"] = "ITA_IT", ["ja_JP"] = "JPN_JP", ["ko_KR"] = "KOR_KR", ["no_NO"] = "NOR_NO", ["nb_NO"] = "NOR_NO",
+        ["pl_PL"] = "POL_PL", ["pt_BR"] = "POR_BR", ["ru_RU"] = "RUS_RU", ["es_ES"] = "SPA_ES", ["sv_SE"] = "SWE_SE",
+    };
+
+    /// <summary>游戏是什么语言：cfg 写了就用；Mac 上看 EA app 最近一次开 Sims 4 时的 locale；都没有回空（照旧数表）。</summary>
+    static (string tag, string from) PickLanguage()
+    {
+        if (Language.Trim().Length > 0) return (Language.Trim().ToUpperInvariant(), "SulSulBridge.cfg 里写的");
+        string log = Environment.GetEnvironmentVariable("SULSUL_EA_LOG") ?? "";
+        if (log.Length == 0 && OperatingSystem.IsMacOS())
+            log = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                               "Library", "Application Support", "Electronic Arts", "EA app", "Logs", "EADesktop.log");
+        if (log.Length == 0) return ("", "");
+        foreach (string file in new[] { log, Path.ChangeExtension(log, ".bak") })     // 日志满了会挪成 .bak
+        {
+            try
+            {
+                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                string? found = null;
+                for (string? line; (line = reader.ReadLine()) != null;)
+                {
+                    if (!line.Contains("The Sims 4", StringComparison.OrdinalIgnoreCase)) continue;
+                    var m = System.Text.RegularExpressions.Regex.Match(line, @"locale\[([A-Za-z]{2}_[A-Za-z]{2})\]");
+                    if (m.Success) found = m.Groups[1].Value;
+                }
+                if (found == null) continue;
+                return EaLocales.TryGetValue(found, out var tag) ? (tag, $"EA app 开游戏时是 locale[{found}]") : ("", "");
+            }
+            catch { }
+        }
+        return ("", "");
     }
 
     /// <summary>游戏装在哪：从正在跑的游戏程序倒推（…\Game\Bin\TS4_x64.exe 往上两层）。</summary>

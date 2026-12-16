@@ -45,6 +45,8 @@ try
         relay = (root.TryGetProperty("server", out var r) ? r.GetString() ?? "" : "").TrimEnd('/');
         token = root.TryGetProperty("token", out var t) ? t.GetString() ?? "" : "";
         if (root.TryGetProperty("port", out var p) && p.TryGetInt32(out var pv)) port = pv;
+        // 字库用哪种语言（CHS_CN 这种）。不写就自己判断；Mac 上判断错了可以在这里钉死
+        if (root.TryGetProperty("language", out var l)) Strings.Language = l.GetString() ?? "";
     }
 }
 catch (Exception ex)
